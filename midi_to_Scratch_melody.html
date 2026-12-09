@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MIDI → Scratch 主旋律清單轉換器</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC",sans-serif}
+body{margin:0;background:#f6f7fb;color:#172033}
+.wrap{max-width:980px;margin:32px auto;padding:0 20px}
+h1{font-size:30px;margin:0 0 6px}
+.sub{color:#596579;margin-bottom:20px}
+.card{background:#fff;border:1px solid #dfe4ee;border-radius:16px;padding:20px;box-shadow:0 6px 20px rgba(30,45,70,.06);margin-bottom:16px}
+.drop{border:2px dashed #9aa8bd;border-radius:14px;padding:36px 20px;text-align:center;cursor:pointer;background:#fafbfe}
+.drop.drag{border-color:#4d73ff;background:#f0f4ff}
+button{border:0;border-radius:10px;padding:9px 14px;font-size:15px;cursor:pointer;background:#315efb;color:#fff}
+button.secondary{background:#e9edf6;color:#1b2a45}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:10px 0}
+label{font-weight:600}
+select,input[type=number]{font-size:15px;padding:7px;border:1px solid #ccd4e0;border-radius:9px;background:#fff}
+input[type=number]{width:80px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+textarea{width:100%;height:240px;box-sizing:border-box;border:1px solid #d7deea;border-radius:12px;padding:10px;font-family:ui-monospace,Consolas,monospace;font-size:14px;resize:vertical}
+.small{font-size:14px;color:#667085}
+.line{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid #e3e8f2;border-radius:10px;margin:6px 0}
+.line.best{border-color:#3ca66b;background:#f3fbf6}
+.line .info{flex:1;font-size:14px}
+.line input{width:18px;height:18px}
+.tip{background:#eef2ff;border-left:4px solid #315efb;padding:10px 14px;border-radius:8px;font-size:14px}
+.warn{background:#fff7e6;border-left:4px solid #f3a712;padding:10px 14px;border-radius:8px}
+.ok{background:#edf9f0;border-left:4px solid #3ca66b;padding:10px 14px;border-radius:8px}
+.hidden{display:none}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MIDI → Scratch 主旋律清單轉換器</h1>
+  <div class="sub">把 MIDI 轉成 Scratch 的「音高清單」與「拍數清單」。全部在瀏覽器本機處理，不上傳檔案。</div>
+
+  <div class="card">
+    <div id="drop" class="drop">
+      <strong>拖拉 .mid / .midi 到這裡</strong><br><span class="small">或點一下選擇檔案</span>
+      <input id="file" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
+    </div>
+  </div>
+
+  <div id="controls" class="card hidden">
+    <h3 style="margin-top:0">① 選旋律聲部 <span class="small" id="meta"></span></h3>
+    <div class="tip">先按每個聲部的「試聽」，找出哪個是主旋律（通常是音高較高、有起伏的那個）。★ 是自動推薦。可以勾選多個聲部合併，程式會自動取每一瞬間「最高音」當旋律。</div>
+    <div id="lines"></div>
+    <h3>② 調整</h3>
+    <div class="row">
+      <label for="mode">取音方式</label>
+      <select id="mode"><option value="high">最高音（主旋律）</option><option value="low">最低音（低音線）</option></select>
+      <label for="quant">最小拍長</label>
+      <select id="quant">
+        <option value="0.125">1/8 拍</option>
+        <option value="0.25" selected>1/4 拍</option>
+        <option value="0.5">1/2 拍</option>
+        <option value="1">1 拍</option>
+      </select>
+      <label for="shift">移調</label>
+      <select id="shift">
+        <option value="-24">-2 八度</option><option value="-12">-1 八度</option>
+        <option value="0" selected>不移調</option>
+        <option value="12">+1 八度</option><option value="24">+2 八度</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="result" class="card hidden">
+    <div id="status" class="ok"></div>
+    <div class="row">
+      <button id="playRes">▶ 試聽轉換結果</button>
+      <button id="stop" class="secondary">■ 停止</button>
+      <label for="bpm">速度 BPM</label><input id="bpm" type="number" min="30" max="300" value="120">
+      <span class="small">（試聽用；Scratch 內請用相同 BPM 設定速度）</span>
+    </div>
+    <div class="grid" style="margin-top:12px">
+      <div>
+        <h3>音高清單 <span class="small">（0 = 休止符）</span></h3>
+        <textarea id="pitches" readonly></textarea>
+        <div class="row"><button id="dlPitch">下載「音高清單.txt」</button><button class="secondary" data-copy="pitches">複製</button></div>
+      </div>
+      <div>
+        <h3>拍數清單</h3>
+        <textarea id="durations" readonly></textarea>
+        <div class="row"><button id="dlDur">下載「拍數清單.txt」</button><button class="secondary" data-copy="durations">複製</button></div>
+      </div>
+    </div>
+    <div class="warn" style="margin-top:14px">
+      <strong>Scratch 播放規則：</strong>若第 i 項音高 = 0，就「休息第 i 項拍數」；否則「演奏第 i 項音高，持續第 i 項拍數」。
+    </div>
+  </div>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const drop=$('#drop'),fileInput=$('#file');
+let midi=null,lines=[],ac=null,nodes=[],timer=null;
+const FAM=['鋼琴','色彩打擊','風琴','吉他','貝斯','弦樂','合奏','銅管','簧管','笛類','合成主音','合成音墊','合成效果','民族樂器','打擊','音效'];
+
+drop.onclick=()=>fileInput.click();
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('drag')};
+drop.ondragleave=()=>drop.classList.remove('drag');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('drag');if(e.dataTransfer.files[0])loadFile(e.dataTransfer.files[0])};
+fileInput.onchange=()=>fileInput.files[0]&&loadFile(fileInput.files[0]);
+
+/* ---------- MIDI 解析 ---------- */
+const u16=(d,o)=>(d[o]<<8)|d[o+1];
+const u32=(d,o)=>((d[o]<<24)>>>0)+(d[o+1]<<16)+(d[o+2]<<8)+d[o+3];
+const ascii=(d,o,n)=>String.fromCharCode(...d.slice(o,o+n));
+function vlq(d,pos){let v=0,b;do{b=d[pos.i++];v=(v*128)+(b&0x7f)}while(b&0x80);return v}
+
+function parseMidi(buf){
+  const d=new Uint8Array(buf);let p=0;
+  if(ascii(d,0,4)!=='MThd')throw new Error('不是標準 MIDI 檔案');
+  const hlen=u32(d,4),format=u16(d,8),ntrks=u16(d,10),div=u16(d,12);
+  if(div&0x8000)throw new Error('不支援 SMPTE 時間格式的 MIDI');
+  p=8+hlen;
+  const tracks=[],tempos=[];
+  for(let ti=0;ti<ntrks;ti++){
+    if(ascii(d,p,4)!=='MTrk')throw new Error('MIDI 音軌格式錯誤');
+    const len=u32(d,p+4),end=p+8+len;p+=8;
+    let tick=0,running=0,name='',notes=[],open=new Map(),progs={};
+    while(p<end){
+      const pos={i:p};tick+=vlq(d,pos);p=pos.i;
+      let st=d[p++];
+      if(st<0x80){p--;st=running}else if(st<0xf0)running=st;
+      if(st===0xff){
+        const type=d[p++],q={i:p},l=vlq(d,q);p=q.i;
+        if(type===0x03)name=new TextDecoder().decode(d.slice(p,p+l));
+        if(type===0x51&&l===3)tempos.push({tick,us:(d[p]<<16)|(d[p+1]<<8)|d[p+2]});
+        p+=l;continue;
+      }
+      if(st===0xf0||st===0xf7){const q={i:p},l=vlq(d,q);p=q.i+l;continue}
+      const type=st&0xf0,ch=st&0x0f;
+      if(type===0x80||type===0x90){
+        const pitch=d[p++],vel=d[p++],key=ch+':'+pitch;
+        if(type===0x90&&vel>0){
+          if(!open.has(key))open.set(key,[]);
+          open.get(key).push({start:tick,pitch,ch});
+        }else{
+          const arr=open.get(key);
+          if(arr&&arr.length){
+            const on=arr.shift();
+            if(ch!==9&&tick>on.start)notes.push({start:on.start,end:tick,pitch,ch});
+          }
+        }
+      }else if(type===0xc0){progs[ch]=d[p++]}
+      else if(type===0xd0){p+=1}
+      else if(type>=0xa0&&type<=0xe0){p+=2}
+      else throw new Error('遇到不支援的 MIDI 事件');
+    }
+    notes.sort((a,b)=>a.start-b.start||b.pitch-a.pitch);
+    tracks.push({name:name||`Track ${ti+1}`,notes,progs});
+    p=end;
+  }
+  tempos.sort((a,b)=>a.tick-b.tick);
+  return{format,ppq:div,tracks,us:tempos.length?tempos[0].us:500000};
+}
+
+/* ---------- 聲部統計與推薦 ---------- */
+function stats(ns,total){
+  const avg=ns.reduce((a,n)=>a+n.pitch,0)/ns.length;
+  const uniq=new Set(ns.map(n=>n.pitch)).size;
+  let maxEnd=-1,ov=0,cov=0,curS=ns[0].start,curE=ns[0].end;
+  for(const n of ns){
+    if(n.start<maxEnd)ov++;
+    maxEnd=Math.max(maxEnd,n.end);
+    if(n.start>curE){cov+=curE-curS;curS=n.start;curE=n.end}else curE=Math.max(curE,n.end);
+  }
+  cov+=curE-curS;
+  return{count:ns.length,avg,uniq,poly:ov/Math.max(1,ns.length-1),cov:cov/total,
+    min:Math.min(...ns.map(n=>n.pitch)),max:Math.max(...ns.map(n=>n.pitch))};
+}
+function score(l){
+  const s=l.stat;let v=s.cov*40+Math.min(s.uniq,12)*3+Math.log2(s.count+1)*4-s.poly*25;
+  v+=s.avg>=60&&s.avg<=84?30:(s.avg>=52&&s.avg<60?15:(s.avg<48?-25:0));
+  if(/melody|lead|vocal|main|voice|主旋|旋律|人聲/i.test(l.name))v+=20;
+  if(/bass|低音|drum|鼓/i.test(l.name))v-=40;
+  if(l.prog!==undefined&&l.prog>>3===4)v-=40; // 貝斯
+  return v;
+}
+
+function buildLines(){
+  lines=[];
+  let total=1;
+  midi.tracks.forEach(t=>t.notes.forEach(n=>total=Math.max(total,n.end)));
+  midi.tracks.forEach(t=>{
+    const by={};
+    t.notes.forEach(n=>(by[n.ch]=by[n.ch]||[]).push(n));
+    Object.keys(by).forEach(ch=>{
+      const ns=by[ch];
+      lines.push({id:lines.length,name:t.name,ch:+ch,prog:t.progs[ch],notes:ns,stat:stats(ns,total)});
+    });
+  });
+  lines.forEach(l=>l.score=score(l));
+}
+
+function renderLines(){
+  const best=lines.reduce((b,l)=>l.score>b.score?l:b,lines[0]);
+  const box=$('#lines');box.innerHTML='';
+  lines.forEach(l=>{
+    const s=l.stat,isBest=l===best;
+    const fam=l.prog!==undefined?FAM[l.prog>>3]:'未指定樂器';
+    const div=document.createElement('div');
+    div.className='line'+(isBest?' best':'');
+    div.innerHTML=`<input type="checkbox" class="pick" value="${l.id}" ${isBest?'checked':''}>
+      <div class="info">${isBest?'★ ':''}<strong></strong>｜聲道 ${l.ch+1}｜${fam}<br>
+      <span class="small">${s.count} 個音｜音域 ${s.min}–${s.max}｜平均 ${s.avg.toFixed(0)}｜同時多音 ${Math.round(s.poly*100)}%｜覆蓋歌曲 ${Math.round(s.cov*100)}%</span></div>
+      <button class="secondary" data-pv="${l.id}">▶ 試聽</button>`;
+    div.querySelector('strong').textContent=l.name;
+    box.appendChild(div);
+  });
+  box.querySelectorAll('.pick').forEach(c=>c.onchange=convert);
+  box.querySelectorAll('[data-pv]').forEach(b=>b.onclick=()=>{
+    const bpm=+$('#bpm').value||120,ppq=midi.ppq;
+    const lim=bpm/60*20; // 試聽前 20 秒
+    play(lines[+b.dataset.pv].notes.map(n=>({t:n.start/ppq,d:(n.end-n.start)/ppq,p:n.pitch})).filter(n=>n.t<lim),bpm,.1);
+  });
+}
+
+/* ---------- 取主旋律（Skyline） ---------- */
+function skyline(notes,low){
+  const ns=[...notes].sort((a,b)=>a.start-b.start);
+  const pts=[...new Set(ns.flatMap(n=>[n.start,n.end]))].sort((a,b)=>a-b);
+  const segs=[],cut=new Set();
+  let act=[],k=0;
+  for(let i=0;i<pts.length-1;i++){
+    const a=pts[i],b=pts[i+1];
+    while(k<ns.length&&ns[k].start<=a)act.push(ns[k++]);
+    act=act.filter(n=>n.end>a);
+    const cand=act.filter(n=>!cut.has(n));
+    if(!cand.length)continue;
+    let best=cand[0];
+    for(const n of cand)if(low?n.pitch<best.pitch:n.pitch>best.pitch)best=n;
+    const last=segs[segs.length-1];
+    if(last&&last.n!==best&&last.end===a&&last.n.end>a)cut.add(last.n); // 被打斷的音不再接回
+    if(last&&last.n===best&&last.end===a)last.end=b;
+    else segs.push({n:best,pitch:best.pitch,start:a,end:b});
+  }
+  return segs;
+}
+
+/* ---------- 轉成清單（以絕對格線量化，不會越拍越偏） ---------- */
+const fmt=x=>+x.toFixed(4);
+function convert(){
+  const sel=[...document.querySelectorAll('.pick:checked')].map(c=>lines[+c.value]);
+  if(!sel.length){$('#result').classList.add('hidden');return}
+  const step=+$('#quant').value,shift=+$('#shift').value,low=$('#mode').value==='low',ppq=midi.ppq;
+  const segs=skyline(sel.flatMap(l=>l.notes),low);
+  const P=[],D=[];
+  let cur=segs.length?Math.round(segs[0].start/ppq/step):0;
+  for(const s of segs){
+    const qs=Math.round(s.start/ppq/step),qe=Math.round(s.end/ppq/step);
+    if(qe<=qs)continue; // 太短的音略過
+    if(qs>cur){P.push(0);D.push(fmt((qs-cur)*step))}
+    P.push(s.pitch+shift);D.push(fmt((qe-qs)*step));
+    cur=qe;
+  }
+  $('#pitches').value=P.join('\n');
+  $('#durations').value=D.join('\n');
+  const total=D.reduce((a,b)=>a+b,0);
+  $('#status').textContent=`已轉換 ${P.length} 筆；全曲約 ${fmt(total)} 拍；使用 ${sel.length} 個聲部；最小拍長 ${step} 拍。`;
+  $('#result').classList.remove('hidden');
+}
+
+/* ---------- 試聽 ---------- */
+function stopAll(){
+  clearTimeout(timer);
+  nodes.forEach(o=>{try{o.stop()}catch(e){}});nodes=[];
+}
+function play(list,bpm,vol=.18){
+  stopAll();
+  ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+  if(ac.state==='suspended')ac.resume();
+  const spb=60/bpm,t0=ac.currentTime+.1;let end=t0;
+  list.forEach(n=>{
+    if(n.p<=0)return;
+    const o=ac.createOscillator(),g=ac.createGain();
+    o.type='triangle';o.frequency.value=440*Math.pow(2,(n.p-69)/12);
+    const s=t0+n.t*spb,e=s+Math.max(.06,n.d*spb*.95);
+    g.gain.setValueAtTime(0,s);g.gain.linearRampToValueAtTime(vol,s+.01);
+    g.gain.setValueAtTime(vol,Math.max(s+.01,e-.03));g.gain.linearRampToValueAtTime(0,e);
+    o.connect(g);g.connect(ac.destination);o.start(s);o.stop(e+.02);
+    nodes.push(o);end=Math.max(end,e);
+  });
+  timer=setTimeout(stopAll,(end-ac.currentTime)*1000+300);
+}
+$('#playRes').onclick=()=>{
+  const P=$('#pitches').value.split('\n').map(Number),D=$('#durations').value.split('\n').map(Number);
+  let t=0;const list=P.map((p,i)=>{const n={t,d:D[i],p};t+=D[i];return n});
+  play(list,+$('#bpm').value||120);
+};
+$('#stop').onclick=stopAll;
+
+/* ---------- 載入 / 下載 ---------- */
+async function loadFile(f){
+  try{
+    stopAll();
+    midi=parseMidi(await f.arrayBuffer());
+    buildLines();
+    if(!lines.length)throw new Error('找不到可用的音符（可能只有鼓組）');
+    $('#meta').textContent=`${f.name}｜原曲速度約 ${Math.round(60000000/midi.us)} BPM`;
+    $('#bpm').value=Math.round(60000000/midi.us);
+    renderLines();
+    $('#controls').classList.remove('hidden');
+    convert();
+  }catch(e){alert('讀取失敗：'+e.message)}
+}
+['mode','quant','shift'].forEach(id=>$('#'+id).onchange=convert);
+
+function downloadText(name,text){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([text+'\n'],{type:'text/plain;charset=utf-8'}));
+  a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+$('#dlPitch').onclick=()=>downloadText('音高清單.txt',$('#pitches').value);
+$('#dlDur').onclick=()=>downloadText('拍數清單.txt',$('#durations').value);
+document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{
+  await navigator.clipboard.writeText($('#'+b.dataset.copy).value);
+  const old=b.textContent;b.textContent='已複製';setTimeout(()=>b.textContent=old,900);
+});
+</script>
+</body>
+</html>
